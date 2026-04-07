@@ -1,11 +1,3 @@
-/*
- * Connect Four - TUI Game
- * Rotates board 90 degrees anticlockwise after each turn
- *
- * Compile: g++ -O2 -std=c++11 -o connect_four connect_four.cpp
- * Run:     ./connect_four
- */
-
 #include <iostream>
 #include <string>
 #include <limits>
@@ -13,6 +5,7 @@
 #include <cstdlib>
 #include <thread>
 #include <chrono>
+#include <vector>
 
 #define RESET   "\033[0m"
 #define BOLD    "\033[1m"
@@ -22,25 +15,36 @@
 #define WHITE   "\033[97m"
 #define GREEN   "\033[32m"
 
+struct GameSettings {
+    int rows = 6;
+    int cols = 7;
+    int connect_n = 4;
+    bool rotate = false;
+    int starting_coins = 1;
+    int coins_per_turn = 1;
+};
+
 class Board {
 public:
-    int grid[7][7];
+    int rows, cols;
+    int connectN;
+    std::vector<std::vector<int>> grid;
 
-    Board() { reset(); }
+    Board(int r = 6, int c = 7, int cn = 4) : rows(r), cols(c), connectN(cn) {
+        reset();
+    }
 
     void reset() {
-        for (int r = 0; r < 7; r++)
-            for (int c = 0; c < 7; c++)
-                grid[r][c] = 0;
+        grid.assign(rows, std::vector<int>(cols, 0));
     }
 
     bool canDrop(int col) const {
-        return col >= 0 && col < 7 && grid[0][col] == 0;
+        return col >= 0 && col < cols && grid[0][col] == 0;
     }
 
     int drop(int id, int col) {
         if (!canDrop(col)) return -1;
-        for (int r = 6; r >= 0; r--) {
+        for (int r = rows - 1; r >= 0; r--) {
             if (grid[r][col] == 0) {
                 grid[r][col] = id;
                 return r;
@@ -50,77 +54,68 @@ public:
     }
 
     int dropNoHistory(int id, int col) {
-        if (!canDrop(col)) return -1;
-        for (int r = 6; r >= 0; r--) {
-            if (grid[r][col] == 0) {
-                grid[r][col] = id;
-                return r;
+        return drop(id, col);
+    }
+
+    bool checkLine(int id, int r, int c, int dr, int dc) const {
+        for (int i = 0; i < connectN; i++) {
+            int nr = r + i * dr;
+            int nc = c + i * dc;
+            if (nr < 0 || nr >= rows || nc < 0 || nc >= cols || grid[nr][nc] != id) {
+                return false;
             }
         }
-        return -1;
+        return true;
     }
 
     bool playerIsWin(int id) const {
-        for (int r = 0; r < 7; r++)
-            for (int c = 0; c < 4; c++)
-                if (grid[r][c]==id && grid[r][c+1]==id && grid[r][c+2]==id && grid[r][c+3]==id)
-                    return true;
-
-        for (int c = 0; c < 7; c++)
-            for (int r = 0; r < 4; r++)
-                if (grid[r][c]==id && grid[r+1][c]==id && grid[r+2][c]==id && grid[r+3][c]==id)
-                    return true;
-
-        for (int r = 0; r < 4; r++)
-            for (int c = 0; c < 4; c++)
-                if (grid[r][c]==id && grid[r+1][c+1]==id && grid[r+2][c+2]==id && grid[r+3][c+3]==id)
-                    return true;
-
-        for (int r = 3; r < 7; r++)
-            for (int c = 0; c < 4; c++)
-                if (grid[r][c]==id && grid[r-1][c+1]==id && grid[r-2][c+2]==id && grid[r-3][c+3]==id)
-                    return true;
-
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < cols; c++) {
+                if (grid[r][c] == id) {
+                    if (c <= cols - connectN && checkLine(id, r, c, 0, 1)) return true;
+                    if (r <= rows - connectN && checkLine(id, r, c, 1, 0)) return true;
+                    if (r <= rows - connectN && c <= cols - connectN && checkLine(id, r, c, 1, 1)) return true;
+                    if (r >= connectN - 1 && c <= cols - connectN && checkLine(id, r, c, -1, 1)) return true;
+                }
+            }
+        }
         return false;
     }
 
     bool isDraw() const {
-        for (int c = 0; c < 7; c++)
+        for (int c = 0; c < cols; c++)
             if (canDrop(c)) return false;
         return true;
     }
 
-    bool isFull() const { return isDraw(); }
+    bool isFull() const {
+        return isDraw();
+    }
 
     Board clone() const {
-        Board b;
-        for (int r = 0; r < 7; r++)
-            for (int c = 0; c < 7; c++)
+        Board b(rows, cols, connectN);
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++)
                 b.grid[r][c] = grid[r][c];
         return b;
     }
 
-    // Rotate 90 degrees anticlockwise with gravity simulation.
-    // For every old cell (r, c), if it contains a coin,
-    // drop that coin into column = 6 - r.
     void rotateAnticlockwiseGravity() {
-        int old[7][7];
+        std::vector<std::vector<int>> old = grid;
+        int oldRows = rows;
+        int oldCols = cols;
 
-        for (int r = 0; r < 7; r++)
-            for (int c = 0; c < 7; c++)
-                old[r][c] = grid[r][c];
+        rows = oldCols;
+        cols = oldRows;
+        
+        reset();
 
-        for (int r = 0; r < 7; r++)
-            for (int c = 0; c < 7; c++)
-                grid[r][c] = 0;
-
-        // IMPORTANT:
-        // scan old grid row by row, left to right
-        for (int r = 0; r < 7; r++) {
-            for (int c = 0; c < 7; c++) {
+        for (int r = 0; r < oldRows; r++) {
+            for (int c = 0; c < oldCols; c++) {
                 if (old[r][c] != 0) {
-                    int targetCol = r;   // reverse of old row number
-                    dropNoHistory(old[r][c], targetCol);
+                    int targetCol = r;
+                    if (targetCol >= 0 && targetCol < cols)
+                        dropNoHistory(old[r][c], targetCol);
                 }
             }
         }
@@ -129,108 +124,118 @@ public:
 
 struct TurnResolution {
     bool gameOver = false;
-    int winner = 0; // 0 none, 1 yellow, 2 red
+    int winner = 0; // 0 none, 1 player1, 2 player2/AI
     bool draw = false;
 };
 
 namespace AI {
 
-    int evaluateWindow(int window[4], int piece) {
+    const int NONTERMINAL = 123456789;
+
+    int evaluateWindow(const std::vector<int>& window, int piece, int connectN) {
         int score = 0;
         int opp = (piece == 1) ? 2 : 1;
         int countPiece = 0, countOpp = 0, countEmpty = 0;
 
-        for (int i = 0; i < 4; i++) {
-            if (window[i] == piece) countPiece++;
-            else if (window[i] == opp) countOpp++;
+        for (int x : window) {
+            if (x == piece) countPiece++;
+            else if (x == opp) countOpp++;
             else countEmpty++;
         }
 
-        if (countPiece == 4) score += 100;
-        else if (countPiece == 3 && countEmpty == 1) score += 5;
-        else if (countPiece == 2 && countEmpty == 2) score += 2;
+        if (countPiece == connectN) score += 10000;
+        else if (countPiece == connectN - 1 && countEmpty == 1) score += 50;
+        else if (countPiece == connectN - 2 && countEmpty == 2) score += 10;
 
-        if (countOpp == 3 && countEmpty == 1) score -= 4;
+        if (countOpp == connectN - 1 && countEmpty == 1) score -= 80;
+        else if (countOpp == connectN - 2 && countEmpty == 2) score -= 15;
 
         return score;
     }
 
     int evaluateBoard(const Board& b) {
         int score = 0;
-        const int (*board)[7] = b.grid;
+        int connectN = b.connectN;
 
+        int centerCol = b.cols / 2;
         int centerCount = 0;
-        for (int r = 0; r < 7; r++)
-            if (board[r][3] == 2) centerCount++;
-        score += centerCount * 6;
+        for (int r = 0; r < b.rows; r++)
+            if (b.grid[r][centerCol] == 2) centerCount++;
+        score += centerCount * 30;
 
-        for (int r = 0; r < 7; r++)
-            for (int c = 0; c < 4; c++) {
-                int w[4] = {board[r][c], board[r][c+1], board[r][c+2], board[r][c+3]};
-                score += evaluateWindow(w, 2);
-                score -= evaluateWindow(w, 1);
-            }
+        auto evalDir = [&](int r, int c, int dr, int dc) {
+            std::vector<int> w(connectN);
+            for (int i = 0; i < connectN; i++) w[i] = b.grid[r + i * dr][c + i * dc];
+            score += evaluateWindow(w, 2, connectN);
+            score -= evaluateWindow(w, 1, connectN);
+        };
 
-        for (int c = 0; c < 7; c++)
-            for (int r = 0; r < 4; r++) {
-                int w[4] = {board[r][c], board[r+1][c], board[r+2][c], board[r+3][c]};
-                score += evaluateWindow(w, 2);
-                score -= evaluateWindow(w, 1);
-            }
+        for (int r = 0; r < b.rows; r++)
+            for (int c = 0; c <= b.cols - connectN; c++) evalDir(r, c, 0, 1);
 
-        for (int r = 0; r < 4; r++)
-            for (int c = 0; c < 4; c++) {
-                int w[4] = {board[r][c], board[r+1][c+1], board[r+2][c+2], board[r+3][c+3]};
-                score += evaluateWindow(w, 2);
-                score -= evaluateWindow(w, 1);
-            }
+        for (int c = 0; c < b.cols; c++)
+            for (int r = 0; r <= b.rows - connectN; r++) evalDir(r, c, 1, 0);
 
-        for (int r = 3; r < 7; r++)
-            for (int c = 0; c < 4; c++) {
-                int w[4] = {board[r][c], board[r-1][c+1], board[r-2][c+2], board[r-3][c+3]};
-                score += evaluateWindow(w, 2);
-                score -= evaluateWindow(w, 1);
-            }
+        for (int r = 0; r <= b.rows - connectN; r++)
+            for (int c = 0; c <= b.cols - connectN; c++) evalDir(r, c, 1, 1);
+
+        for (int r = connectN - 1; r < b.rows; r++)
+            for (int c = 0; c <= b.cols - connectN; c++) evalDir(r, c, -1, 1);
 
         return score;
     }
 
-    int scorePositionAfterTurn(Board board, int depth) {
+    int scorePositionAfterTurn(const Board& board, int depth, bool rotateEnabled) {
         bool aiBefore = board.playerIsWin(2);
         bool humanBefore = board.playerIsWin(1);
 
-        if (aiBefore && !humanBefore) return 100000 + depth;
-        if (humanBefore && !aiBefore) return -100000 - depth;
+        if (aiBefore && !humanBefore) return 10000000 + depth;
+        if (humanBefore && !aiBefore) return -10000000 - depth;
         if (aiBefore && humanBefore) return 0;
 
-        board.rotateAnticlockwiseGravity();
+        if (rotateEnabled) {
+            Board temp = board.clone();
+            temp.rotateAnticlockwiseGravity();
 
-        bool aiAfter = board.playerIsWin(2);
-        bool humanAfter = board.playerIsWin(1);
+            bool aiAfter = temp.playerIsWin(2);
+            bool humanAfter = temp.playerIsWin(1);
 
-        if (aiAfter && !humanAfter) return 90000 + depth;
-        if (humanAfter && !aiAfter) return -90000 - depth;
-        if (aiAfter && humanAfter) return 0;
+            if (aiAfter && !humanAfter) return 10000000 + depth;
+            if (humanAfter && !aiAfter) return -10000000 - depth;
+            if (aiAfter && humanAfter) return 0;
+        }
 
         if (depth == 0 || board.isFull())
             return evaluateBoard(board);
 
-        return 123456789; // sentinel = nonterminal
+        return NONTERMINAL;
     }
 
-    int minimax(Board board, int depth, bool maximizing, int alpha, int beta) {
-        int scored = scorePositionAfterTurn(board, depth);
-        if (scored != 123456789) return scored;
+    int minimax(Board board, int depth, bool maximizing, int alpha, int beta, bool rotateEnabled, int turnTokensRemaining, int tokensPerTurn) {
+        bool isTurnEnd = (turnTokensRemaining <= 1);
+        int scored = scorePositionAfterTurn(board, depth, rotateEnabled);
 
-        board.rotateAnticlockwiseGravity();
+        if (scored != NONTERMINAL && isTurnEnd) return scored;
+        if (depth == 0 && isTurnEnd) return evaluateBoard(board);
+
+        if (isTurnEnd && rotateEnabled) {
+            board.rotateAnticlockwiseGravity();
+        }
 
         if (maximizing) {
             int maxEval = std::numeric_limits<int>::min();
-            for (int c = 0; c < 7; c++) {
+            for (int c = 0; c < board.cols; c++) {
                 if (!board.canDrop(c)) continue;
                 Board copy = board.clone();
                 copy.drop(2, c);
-                int eval = minimax(copy, depth - 1, false, alpha, beta);
+                
+                int eval;
+                if (!isTurnEnd) {
+                    eval = minimax(copy, depth, true, alpha, beta, rotateEnabled, turnTokensRemaining - 1, tokensPerTurn);
+                } else {
+                    eval = minimax(copy, depth - 1, false, alpha, beta, rotateEnabled, tokensPerTurn, tokensPerTurn);
+                }
+                
                 maxEval = std::max(maxEval, eval);
                 alpha = std::max(alpha, eval);
                 if (beta <= alpha) break;
@@ -238,11 +243,18 @@ namespace AI {
             return maxEval;
         } else {
             int minEval = std::numeric_limits<int>::max();
-            for (int c = 0; c < 7; c++) {
+            for (int c = 0; c < board.cols; c++) {
                 if (!board.canDrop(c)) continue;
                 Board copy = board.clone();
                 copy.drop(1, c);
-                int eval = minimax(copy, depth - 1, true, alpha, beta);
+                
+                int eval;
+                if (!isTurnEnd) {
+                    eval = minimax(copy, depth, false, alpha, beta, rotateEnabled, turnTokensRemaining - 1, tokensPerTurn);
+                } else {
+                    eval = minimax(copy, depth - 1, true, alpha, beta, rotateEnabled, tokensPerTurn, tokensPerTurn);
+                }
+                
                 minEval = std::min(minEval, eval);
                 beta = std::min(beta, eval);
                 if (beta <= alpha) break;
@@ -251,27 +263,46 @@ namespace AI {
         }
     }
 
-    int makeMove(Board& board, int difficulty) {
-        int bestScore = std::numeric_limits<int>::min();
-        int bestCol = 3;
+    std::pair<int, int> makeMove(Board& board, int difficulty, const GameSettings& settings, int tokensRemaining) {
+        int actual_depth = difficulty;
+        if (actual_depth < 1) actual_depth = 1;
 
-        for (int c = 0; c < 7; c++) {
+        int bestScore = std::numeric_limits<int>::min();
+        int bestCol = board.cols / 2;
+
+        for (int c = 0; c < board.cols; c++) {
             if (!board.canDrop(c)) continue;
             Board copy = board.clone();
             copy.drop(2, c);
-            int score = minimax(
-                copy,
-                difficulty - 1,
-                false,
-                std::numeric_limits<int>::min(),
-                std::numeric_limits<int>::max()
-            );
-            if (score > bestScore) {
-                bestScore = score;
+            
+            int eval;
+            if (tokensRemaining > 1) {
+                eval = minimax(copy, actual_depth, true, std::numeric_limits<int>::min(), std::numeric_limits<int>::max(), settings.rotate, tokensRemaining - 1, settings.coins_per_turn);
+            } else {
+                eval = minimax(copy, actual_depth - 1, false, std::numeric_limits<int>::min(), std::numeric_limits<int>::max(), settings.rotate, settings.coins_per_turn, settings.coins_per_turn);
+            }
+
+            if (eval > bestScore) {
+                bestScore = eval;
                 bestCol = c;
             }
         }
-        return bestCol;
+        
+        if (bestCol < 0 || bestCol >= board.cols || !board.canDrop(bestCol)) {
+            for (int c = 0; c < board.cols; c++) {
+                 if (board.canDrop(c)) {
+                     bestCol = c;
+                     break;
+                 }
+            }
+        }
+        
+        int movesToWin = -1;
+        if (bestScore > 5000000) {
+            movesToWin = actual_depth - (bestScore - 10000000); 
+        }
+        
+        return {bestCol, movesToWin};
     }
 }
 
@@ -287,12 +318,13 @@ void printBoard(const Board& b) {
     #define BG_YELLOW "\033[43m"
     #define BG_RED    "\033[41m"
 
-    const std::string SEP = "  +---+---+---+---+---+---+---+";
+    std::string sep = "  +";
+    for (int c = 0; c < b.cols; c++) sep += "---+";
 
-    std::cout << "\n" << SEP << "\n";
-    for (int r = 0; r < 7; r++) {
+    std::cout << "\n" << sep << "\n";
+    for (int r = 0; r < b.rows; r++) {
         std::cout << "  |";
-        for (int c = 0; c < 7; c++) {
+        for (int c = 0; c < b.cols; c++) {
             int cell = b.grid[r][c];
             if (cell == 1)
                 std::cout << BOLD << BG_YELLOW << "   " << RESET << "|";
@@ -301,9 +333,16 @@ void printBoard(const Board& b) {
             else
                 std::cout << "   |";
         }
-        std::cout << "\n" << SEP << "\n";
+        std::cout << "\n" << sep << "\n";
     }
-    std::cout << CYAN << "    1   2   3   4   5   6   7  " << RESET << "\n\n";
+
+    std::cout << CYAN << "   ";
+    for (int c = 0; c < b.cols; c++) {
+        int idx = c + 1;
+        if (idx < 10) std::cout << " " << idx << "  ";
+        else std::cout << " " << idx << " ";
+    }
+    std::cout << RESET << "\n\n";
 }
 
 void printTitle() {
@@ -314,45 +353,69 @@ void printTitle() {
  | |   / _ \| '_ \| '_ \ / _ \/ __| __| | || |_
  | |__| (_) | | | | | | |  __/ (__| |_  |__   _|
   \____\___/|_| |_|_| |_|\___|\___|\__|    |_|
-
-)" << RESET;
+)" << RESET << "\n";
 }
 
 void pauseMs(int ms) {
     std::this_thread::sleep_for(std::chrono::milliseconds(ms));
 }
 
-int getDifficultyFromUser() {
-    int d = 5;
-    std::cout << GREEN << "Select difficulty (1 = easy ... 7 = hard) [default 5]: " << RESET;
+int getNumberInput(const std::string& prompt, int def, int minVal, int maxVal) {
+    std::cout << GREEN << prompt << " [" << def << "]: " << RESET;
     std::string line;
     std::getline(std::cin, line);
-    if (!line.empty()) {
-        try { d = std::stoi(line); } catch (...) {}
-        d = std::max(1, std::min(7, d));
+    if (line.empty()) return def;
+    try {
+        int val = std::stoi(line);
+        return std::max(minVal, std::min(maxVal, val));
+    } catch (...) {
+        return def;
     }
-    return d;
 }
 
-// Returns column 0-6, or -3 for quit
-int getPlayerInput(const std::string& playerName, int playerId) {
+GameSettings getGameSettingsFromUser() {
+    GameSettings s;
+    std::cout << BOLD << WHITE << "--- Game Configuration ---\n" << RESET;
+    s.cols = getNumberInput("Enter Board Width (columns)", 7, 1, 50);
+    s.rows = getNumberInput("Enter Board Height (rows) ", 6, 1, 50);
+    s.connect_n = getNumberInput("Enter 'N' to win (e.g. 4)", 4, 1, std::max(s.rows, s.cols));
+
+    int defStart = (s.rows > 8 || s.cols > 8) ? 1 : 1;
+    int defTurn = (s.rows > 8 || s.cols > 8) ? 2 : 1;
+
+    s.starting_coins = getNumberInput("Starting Coins dropped per player", defStart, 1, 100);
+    s.coins_per_turn = getNumberInput("Coins dropped each turn", defTurn, 1, 100);
+
+    std::cout << GREEN << "Enable rotation after each turn? (y/n) [n]: " << RESET;
+    std::string line;
+    std::getline(std::cin, line);
+    if (line == "y" || line == "Y") s.rotate = true;
+
+    return s;
+}
+
+int getDifficultyFromUser() {
+    return getNumberInput("Select AI difficulty (1=easy ... 7=hard)", 5, 1, 7);
+}
+
+int getPlayerInput(const std::string& playerName, int playerId, int cols) {
     const char* color = (playerId == 1) ? YELLOW : RED;
     while (true) {
         std::cout << BOLD << color << playerName << RESET
-                  << " - enter column " << CYAN << "(1-7)" << RESET
+                  << " - enter column " << CYAN << "(1-" << cols << ")" << RESET
                   << ", " << GREEN << "q" << RESET << "=quit: ";
         std::string line;
         std::getline(std::cin, line);
         if (line == "q" || line == "Q") return -3;
         try {
             int col = std::stoi(line) - 1;
-            if (col >= 0 && col < 7) return col;
+            if (col >= 0 && col < cols) return col;
         } catch (...) {}
         std::cout << RED << "  Invalid input. Try again.\n" << RESET;
     }
 }
 
-TurnResolution processTurnWithRotation(Board& board) {
+TurnResolution processTurn(Board& board, bool rotateEnabled) {
     TurnResolution res;
 
     bool p1Before = board.playerIsWin(1);
@@ -366,27 +429,29 @@ TurnResolution processTurnWithRotation(Board& board) {
         return res;
     }
 
-    clearScreen();
-    std::cout << CYAN << "Board before rotation:\n" << RESET;
-    printBoard(board);
-    pauseMs(900);
+    if (rotateEnabled) {
+        clearScreen();
+        std::cout << CYAN << "Board before rotation:\n" << RESET;
+        printBoard(board);
+        pauseMs(900);
 
-    board.rotateAnticlockwiseGravity();
+        board.rotateAnticlockwiseGravity();
 
-    clearScreen();
-    std::cout << CYAN << "Board after 90-degree anticlockwise rotation:\n" << RESET;
-    printBoard(board);
-    pauseMs(900);
+        clearScreen();
+        std::cout << CYAN << "Board after rotation:\n" << RESET;
+        printBoard(board);
+        pauseMs(900);
 
-    bool p1After = board.playerIsWin(1);
-    bool p2After = board.playerIsWin(2);
+        bool p1After = board.playerIsWin(1);
+        bool p2After = board.playerIsWin(2);
 
-    if (p1After || p2After) {
-        res.gameOver = true;
-        if (p1After && !p2After) res.winner = 1;
-        else if (p2After && !p1After) res.winner = 2;
-        else res.draw = true;
-        return res;
+        if (p1After || p2After) {
+            res.gameOver = true;
+            if (p1After && !p2After) res.winner = 1;
+            else if (p2After && !p1After) res.winner = 2;
+            else res.draw = true;
+            return res;
+        }
     }
 
     if (board.isDraw()) {
@@ -397,85 +462,81 @@ TurnResolution processTurnWithRotation(Board& board) {
     return res;
 }
 
-void playSinglePlayer(int difficulty) {
-    Board board;
+void playSinglePlayer(int difficulty, const GameSettings& settings) {
+    Board board(settings.rows, settings.cols, settings.connect_n);
     int currentId = 1;
     std::string humanName = "You (Yellow)";
     std::string aiName = "AI (Red)";
+    
+    bool isStartTurn = true;
+    std::string aiForecast = "";
 
     while (true) {
-        clearScreen();
-        printBoard(board);
-
-        if (currentId == 1) {
-            int input = getPlayerInput(humanName, 1);
-
-            if (input == -3) {
-                std::cout << CYAN << "\nGoodbye!\n" << RESET;
-                return;
+        int dropAmount = isStartTurn ? settings.starting_coins : settings.coins_per_turn;
+        
+        for (int i = 0; i < dropAmount; i++) {
+            clearScreen();
+            printBoard(board);
+            
+            if (currentId == 1 && !aiForecast.empty()) {
+                std::cout << aiForecast << "\n";
             }
+            
+            std::cout << BOLD << WHITE << "Drops remaining this turn: " << (dropAmount - i) << "\n" << RESET;
 
-            int row = board.drop(currentId, input);
-            if (row == -1) {
-                std::cout << RED << "  Column full! Choose another.\n" << RESET;
+            if (currentId == 1) {
+                int input = getPlayerInput(humanName, 1, board.cols);
+                if (input == -3) { std::cout << "\nGoodbye!\n"; return; }
+                
+                int row = board.drop(currentId, input);
+                if (row == -1) {
+                    std::cout << RED << "  Column full! Choose another.\n" << RESET;
+                    pauseMs(700);
+                    i--; // Retake this drop
+                    continue;
+                }
+            } else {
+                std::cout << BOLD << RED << aiName << RESET << " is thinking...\n";
+                auto moveRes = AI::makeMove(board, difficulty, settings, dropAmount - i);
+                int col = moveRes.first;
+                int movesToWin = moveRes.second;
+
+                board.drop(currentId, col);
+                std::cout << BOLD << RED << aiName << RESET << " played column " << CYAN << (col + 1) << RESET << "\n";
+                if (movesToWin != -1 && movesToWin >= 0) {
+                    aiForecast = std::string(BOLD) + "\033[35mAI calculation reveals a forced win in " + std::to_string(movesToWin) + " moves!" + RESET;
+                } else {
+                    aiForecast = "";
+                }
                 pauseMs(700);
-                continue;
             }
 
-            (void)row;
-
-            TurnResolution res = processTurnWithRotation(board);
-            if (res.gameOver) {
-                clearScreen();
-                printBoard(board);
-                if (res.draw) {
-                    std::cout << BOLD << WHITE << "\n  --- It's a draw! ---\n\n" << RESET;
-                } else if (res.winner == 1) {
-                    std::cout << BOLD << YELLOW << "\n  *** You win! ***\n\n" << RESET;
-                } else {
-                    std::cout << BOLD << RED << "\n  *** AI wins! ***\n\n" << RESET;
-                }
-                return;
-            }
-
-            currentId = 2;
-        } else {
-            clearScreen();
-            printBoard(board);
-            std::cout << BOLD << RED << aiName << RESET << " is thinking...\n";
-            pauseMs(500);
-
-            int col = AI::makeMove(board, difficulty);
-            int row = board.drop(currentId, col);
-            (void)row;
-
-            clearScreen();
-            printBoard(board);
-            std::cout << BOLD << RED << aiName << RESET
-                      << " played column " << CYAN << (col + 1) << RESET << "\n";
-            pauseMs(700);
-
-            TurnResolution res = processTurnWithRotation(board);
-            if (res.gameOver) {
-                clearScreen();
-                printBoard(board);
-                if (res.draw) {
-                    std::cout << BOLD << WHITE << "\n  --- It's a draw! ---\n\n" << RESET;
-                } else if (res.winner == 1) {
-                    std::cout << BOLD << YELLOW << "\n  *** You win! ***\n\n" << RESET;
-                } else {
-                    std::cout << BOLD << RED << "\n  *** AI wins! ***\n\n" << RESET;
-                }
-                return;
-            }
-
-            currentId = 1;
+            // Immediately check for win after each drop so we don't overkill
+            if (board.playerIsWin(currentId)) break;
+            if (board.isFull()) break;
         }
+
+        TurnResolution res = processTurn(board, settings.rotate);
+        if (res.gameOver) {
+            clearScreen();
+            printBoard(board);
+            if (res.draw) {
+                std::cout << BOLD << WHITE << "\n  --- It's a draw! ---\n\n" << RESET;
+            } else if (res.winner == 1) {
+                std::cout << BOLD << YELLOW << "\n  *** You win! ***\n\n" << RESET;
+            } else {
+                std::cout << BOLD << RED << "\n  *** AI wins! ***\n\n" << RESET;
+            }
+            return;
+        }
+
+        currentId = (currentId == 1) ? 2 : 1;
+        isStartTurn = false; // Only the very first player gets the start turn amount
     }
 }
 
-void playMultiplayer() {
-    Board board;
+void playMultiplayer(const GameSettings& settings) {
+    Board board(settings.rows, settings.cols, settings.connect_n);
     int currentId = 1;
     std::string p1 = "Player 1 (Yellow)";
     std::string p2 = "Player 2 (Red)";
@@ -490,28 +551,33 @@ void playMultiplayer() {
     std::getline(std::cin, name2);
     if (!name2.empty()) p2 = name2 + " (Red)";
 
+    bool isStartTurn = true;
+
     while (true) {
-        clearScreen();
-        printBoard(board);
-
         std::string name = (currentId == 1) ? p1 : p2;
-        int input = getPlayerInput(name, currentId);
+        int dropAmount = isStartTurn ? settings.starting_coins : settings.coins_per_turn;
 
-        if (input == -3) {
-            std::cout << CYAN << "\nGoodbye!\n" << RESET;
-            return;
+        for (int i = 0; i < dropAmount; i++) {
+            clearScreen();
+            printBoard(board);
+            std::cout << BOLD << WHITE << "Drops remaining this turn: " << (dropAmount - i) << "\n" << RESET;
+
+            int input = getPlayerInput(name, currentId, board.cols);
+            if (input == -3) { std::cout << "\nGoodbye!\n"; return; }
+
+            int row = board.drop(currentId, input);
+            if (row == -1) {
+                std::cout << RED << "  Column full! Choose another.\n" << RESET;
+                pauseMs(700);
+                i--; // Retake
+                continue;
+            }
+            
+            if (board.playerIsWin(currentId)) break;
+            if (board.isFull()) break;
         }
 
-        int row = board.drop(currentId, input);
-        if (row == -1) {
-            std::cout << RED << "  Column full! Choose another.\n" << RESET;
-            pauseMs(700);
-            continue;
-        }
-
-        (void)row;
-
-        TurnResolution res = processTurnWithRotation(board);
+        TurnResolution res = processTurn(board, settings.rotate);
         if (res.gameOver) {
             clearScreen();
             printBoard(board);
@@ -526,6 +592,7 @@ void playMultiplayer() {
         }
 
         currentId = (currentId == 1) ? 2 : 1;
+        isStartTurn = false; // Only the very first player gets the start turn amount
     }
 }
 
@@ -544,13 +611,15 @@ int main() {
         std::getline(std::cin, choice);
 
         if (choice == "1") {
+            GameSettings settings = getGameSettingsFromUser();
             int diff = getDifficultyFromUser();
-            playSinglePlayer(diff);
+            playSinglePlayer(diff, settings);
             std::cout << CYAN << "\nPress Enter to return to menu..." << RESET;
             std::string dummy;
             std::getline(std::cin, dummy);
         } else if (choice == "2") {
-            playMultiplayer();
+            GameSettings settings = getGameSettingsFromUser();
+            playMultiplayer(settings);
             std::cout << CYAN << "\nPress Enter to return to menu..." << RESET;
             std::string dummy;
             std::getline(std::cin, dummy);
